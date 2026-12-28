@@ -1,21 +1,33 @@
 package client
 
-import ("fmt" "io" "net/http" "time")
+// Package client provides a reusable HTTP client for communicating
+// with SEC EDGAR endpoints.
 
-const baseURL = "https://www.sec.gov"
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+)
 
+// SECClient handles HTTP requests to SEC EDGAR.
 type SECClient struct {
 	httpClient *http.Client
 	userAgent  string
 }
 
+// NewSECClient creates an SEC client with the supplied User-Agent.
 func NewSECClient(userAgent string) *SECClient {
 	return &SECClient{
-		httpClient: &http.Client{Timeout: 30 * time.Second,},
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+		},
 		userAgent: userAgent,
 	}
 }
 
+// Get performs an HTTP GET request and returns the response body.
+// The default Go transport automatically handles gzip decompression.
 func (c *SECClient) Get(url string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -23,7 +35,6 @@ func (c *SECClient) Get(url string) ([]byte, error) {
 	}
 
 	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept-Encoding", "gzip, deflate")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -43,10 +54,7 @@ func (c *SECClient) Get(url string) ([]byte, error) {
 	return body, nil
 }
 
-func (c *SECClient) GetJSON(url string) ([]byte, error) {
-	return c.Get(url)
-}
-
+// GetCompanyTickers retrieves the SEC company ticker reference file.
 func (c *SECClient) GetCompanyTickers() ([]byte, error) {
-	return c.Get(baseURL + "/files/company_tickers.json")
+	return c.Get("https://www.sec.gov/files/company_tickers.json")
 }
