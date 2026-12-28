@@ -3,7 +3,6 @@ package submissions
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/client"
@@ -40,6 +39,8 @@ func FindCompanyByTicker(
 	return nil, fmt.Errorf("company with ticker %s not found", ticker)
 }
 
+// CIKString returns the company's CIK as a zero-padded
+// ten-digit string, as required by SEC submissions endpoints.
 func (c Company) CIKString() string {
-	return fmt.Sprintf("%010s", strconv.Itoa(c.CIK))
+	return fmt.Sprintf("%010d", c.CIK)
 }
