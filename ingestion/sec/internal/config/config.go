@@ -18,7 +18,7 @@ type Config struct {
 // Load reads the repository-level .env file and validates
 // the required application settings.
 func Load() (*Config, error) {
-	if err := godotenv.Load("../../.env"); err != nil {
+	if err := godotenv.Load(".env"); err != nil {
 		return nil, fmt.Errorf("load .env: %w", err)
 	}
 
