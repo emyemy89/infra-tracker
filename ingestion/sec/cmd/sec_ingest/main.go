@@ -5,18 +5,19 @@ import (
 	"log"
 
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/client"
+	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/config"
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/submissions"
 )
 
 func main() {
-	secClient := client.NewSECClient(
-		"InfraTracker emiparaschiv345@gmail.com",
-	)
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	company, err := submissions.FindCompanyByTicker(
-		secClient,
-		"DUK",
-	)
+	secClient := client.NewSECClient(cfg.SECUserAgent)
+
+	company, err := submissions.FindCompanyByTicker(secClient, "DUK")
 	if err != nil {
 		log.Fatal(err)
 	}
