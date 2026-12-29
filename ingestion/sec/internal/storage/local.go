@@ -140,3 +140,18 @@ func writeAtomically(target string, data []byte) error {
 
 	return nil
 }
+
+// Read retrieves an existing file from local storage.
+func (s *LocalStore) Read(key string) ([]byte, error) {
+	target, err := s.resolve(key)
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return nil, fmt.Errorf("read stored file: %w", err)
+	}
+
+	return data, nil
+}
