@@ -12,7 +12,9 @@ import (
 
 // Config contains the configuration required by SEC ingestion.
 type Config struct {
-	SECUserAgent string
+	SECUserAgent  string
+	CompanyTicker string
+	RawDataDir    string
 }
 
 // Load reads the repository-level .env file and validates
@@ -22,12 +24,23 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("load .env: %w", err)
 	}
 
-	userAgent := os.Getenv("SEC_USER_AGENT")
-	if userAgent == "" {
+	cfg := &Config{
+		SECUserAgent:  os.Getenv("SEC_USER_AGENT"),
+		CompanyTicker: os.Getenv("COMPANY_TICKER"),
+		RawDataDir:    os.Getenv("RAW_DATA_DIR"),
+	}
+
+	if cfg.SECUserAgent == "" {
 		return nil, fmt.Errorf("SEC_USER_AGENT is required")
 	}
 
-	return &Config{
-		SECUserAgent: userAgent,
-	}, nil
+	if cfg.CompanyTicker == "" {
+		return nil, fmt.Errorf("COMPANY_TICKER is required")
+	}
+
+	if cfg.RawDataDir == "" {
+		return nil, fmt.Errorf("RAW_DATA_DIR is required")
+	}
+
+	return cfg, nil
 }
