@@ -1,12 +1,12 @@
+// Package client provides a reusable, rate-limited HTTP client
+// for communicating with SEC EDGAR.
 package client
-
-// Package client provides a reusable HTTP client for communicating
-// with SEC EDGAR endpoints.
 
 import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -14,21 +14,43 @@ import (
 type SECClient struct {
 	httpClient *http.Client
 	userAgent  string
+
+	mu                 sync.Mutex
+	lastRequest        time.Time
+	minRequestInterval time.Duration
 }
 
-// NewSECClient creates an SEC client with the supplied User-Agent.
+// NewSECClient creates an SEC client with request throttling.
 func NewSECClient(userAgent string) *SECClient {
 	return &SECClient{
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: 60 * time.Second,
 		},
-		userAgent: userAgent,
+		userAgent:          userAgent,
+		minRequestInterval: 150 * time.Millisecond,
 	}
 }
 
-// Get performs an HTTP GET request and returns the response body.
-// The default Go transport automatically handles gzip decompression.
+// waitForRateLimit ensures requests are spaced apart.
+func (c *SECClient) waitForRateLimit() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if !c.lastRequest.IsZero() {
+		wait := c.minRequestInterval - time.Since(c.lastRequest)
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+	}
+
+	c.lastRequest = time.Now()
+}
+
+// Get performs an HTTP GET request and returns its response body.
+// Go's default HTTP transport automatically handles gzip decompression.
 func (c *SECClient) Get(url string) ([]byte, error) {
+	c.waitForRateLimit()
+
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -43,7 +65,11 @@ func (c *SECClient) Get(url string) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("SEC returned HTTP %d for %s", resp.StatusCode, url)
+		return nil, fmt.Errorf(
+			"SEC returned HTTP %d for %s",
+			resp.StatusCode,
+			url,
+		)
 	}
 
 	body, err := io.ReadAll(resp.Body)
