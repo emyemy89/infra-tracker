@@ -20,6 +20,7 @@ type FileMetadata struct {
 type Store interface {
 	Save(key string, data []byte) (FileMetadata, error)
 	Inspect(key string) (FileMetadata, error)
+	Read(key string) ([]byte, error)
 	WriteMetadata(key string, data []byte) error
 }
 
