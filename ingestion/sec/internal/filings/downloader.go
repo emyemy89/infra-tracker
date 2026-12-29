@@ -116,7 +116,7 @@ func (d *Downloader) DownloadFiling(
 	if err != nil {
 		return nil, fmt.Errorf("retrieve filing index: %w", err)
 	}
-	
+
 	// Identify the primary filing document and exhibits.
 	documents, err := ParseFilingIndex(
 		filingIndex,
