@@ -99,40 +99,24 @@ func (d *Downloader) DownloadFiling(
 
 	prefix := path.Join(cik, accession)
 
-	// Retrieve the machine-readable directory listing.
-	indexJSONURL := baseURL + "index.json"
-	indexJSON, err := d.client.Get(indexJSONURL)
-	if err != nil {
-		return nil, fmt.Errorf("download filing directory index: %w", err)
-	}
-
-	indexMetadata, _, err := saveOrInspect(
-		d.storage,
+	// Retrieve or reuse the machine-readable directory listing.
+	_, indexMetadata, _, err := d.getOrFetch(
 		path.Join(prefix, "index.json"),
-		indexJSON,
+		baseURL+"index.json",
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("retrieve directory index: %w", err)
 	}
 
-	// Retrieve the human-readable filing index containing
-	// document descriptions and SEC document types.
-	filingIndexURL := baseURL + accession + "-index.html"
-
-	filingIndex, err := d.client.Get(filingIndexURL)
-	if err != nil {
-		return nil, fmt.Errorf("download filing index: %w", err)
-	}
-
-	filingIndexMetadata, _, err := saveOrInspect(
-		d.storage,
+	// Retrieve or reuse the human-readable filing index.
+	filingIndex, filingIndexMetadata, _, err := d.getOrFetch(
 		path.Join(prefix, "filing-index.html"),
-		filingIndex,
+		baseURL+accession+"-index.html",
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("retrieve filing index: %w", err)
 	}
-
+	
 	// Identify the primary filing document and exhibits.
 	documents, err := ParseFilingIndex(
 		filingIndex,
@@ -261,4 +245,33 @@ func saveOrInspect(
 	}
 
 	return metadata, false, nil
+}
+
+// getOrFetch retrieves a stored file or downloads it when missing.
+func (d *Downloader) getOrFetch(
+	key string,
+	sourceURL string,
+) ([]byte, storage.FileMetadata, bool, error) {
+	existing, err := d.storage.Inspect(key)
+
+	if err == nil {
+		data, err := d.storage.Read(key)
+		return data, existing, true, err
+	}
+
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, storage.FileMetadata{}, false, err
+	}
+
+	data, err := d.client.Get(sourceURL)
+	if err != nil {
+		return nil, storage.FileMetadata{}, false, err
+	}
+
+	metadata, err := d.storage.Save(key, data)
+	if err != nil {
+		return nil, storage.FileMetadata{}, false, err
+	}
+
+	return data, metadata, false, nil
 }
