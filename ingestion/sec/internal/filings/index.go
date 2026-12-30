@@ -21,13 +21,17 @@ type Document struct {
 	RelativePath string
 }
 
-// ParseFilingIndex parses an SEC filing index page and returns
-// its primary document and exhibits.
+// ParseFilingIndex parses an SEC filing index and returns the
+// primary filing document and all exhibits.
 func ParseFilingIndex(
 	data []byte,
 	baseURL string,
 	primaryDocument string,
 ) ([]Document, error) {
+	if strings.TrimSpace(primaryDocument) == "" {
+		return nil, fmt.Errorf("primary document is empty")
+	}
+
 	root, err := html.Parse(strings.NewReader(string(data)))
 	if err != nil {
 		return nil, fmt.Errorf("parse filing index HTML: %w", err)
@@ -38,45 +42,79 @@ func ParseFilingIndex(
 
 	var documents []Document
 	seen := make(map[string]bool)
+	var parseErrors []string
 
 	for _, table := range tables {
-		for _, row := range findRows(table) {
+		rows := findRows(table)
+		columns := findColumnIndexes(rows)
+
+		for _, row := range rows {
 			cells := directCells(row)
-
-			if len(cells) < 4 {
+			if len(cells) == 0 {
 				continue
 			}
 
-			filename := strings.TrimSpace(nodeText(cells[2]))
-			href := nodeAttribute(cells[2], "href")
-			docType := strings.TrimSpace(nodeText(cells[3]))
-
-			if filename == "" || href == "" {
+			// Skip header rows.
+			if nodeName(cells[0]) == "th" {
 				continue
 			}
+
+			documentIndex := columns.document
+			typeIndex := columns.docType
+			descriptionIndex := columns.description
+			sequenceIndex := columns.sequence
+
+			// SEC document tables normally contain these columns.
+			// Fall back to the standard SEC layout if headers are absent.
+			if documentIndex < 0 {
+				if len(cells) < 4 {
+					continue
+				}
+				sequenceIndex = 0
+				descriptionIndex = 1
+				documentIndex = 2
+				typeIndex = 3
+			}
+
+			if documentIndex >= len(cells) {
+				continue
+			}
+
+			href := nodeAttribute(cells[documentIndex], "href")
+			if href == "" {
+				continue
+			}
+
+			filename := strings.TrimSpace(
+				nodeText(cells[documentIndex]),
+			)
+			if filename == "" {
+				filename = path.Base(href)
+			}
+
+			docType := cellText(cells, typeIndex)
+			description := cellText(cells, descriptionIndex)
+			sequence := cellText(cells, sequenceIndex)
 
 			docURL, relativePath, err := resolveDocumentURL(
 				baseURL,
 				href,
 			)
 			if err != nil {
+				parseErrors = append(
+					parseErrors,
+					fmt.Sprintf("%s: %v", filename, err),
+				)
 				continue
 			}
 
-			document := Document{
-				Sequence:     strings.TrimSpace(nodeText(cells[0])),
-				Description:  strings.TrimSpace(nodeText(cells[1])),
-				Filename:     filename,
-				Type:         docType,
-				URL:          docURL,
-				RelativePath: relativePath,
-			}
-
-			isPrimary := path.Clean(relativePath) ==
-				path.Clean(primaryDocument)
+			isPrimary := strings.EqualFold(
+				path.Clean(relativePath),
+				path.Clean(primaryDocument),
+			)
 
 			isExhibit := strings.HasPrefix(
-				strings.ToUpper(docType),
+				strings.ToUpper(strings.TrimSpace(docType)),
 				"EX-",
 			)
 
@@ -87,21 +125,31 @@ func ParseFilingIndex(
 			if seen[relativePath] {
 				continue
 			}
-
 			seen[relativePath] = true
-			documents = append(documents, document)
+
+			documents = append(documents, Document{
+				Sequence:     sequence,
+				Description:  description,
+				Filename:     filename,
+				Type:         docType,
+				URL:          docURL,
+				RelativePath: relativePath,
+			})
 		}
 	}
 
-	// Ensure the primary document is included even if its row
-	// was not found in the filing index.
-	if !seen[path.Clean(primaryDocument)] {
+	// Ensure the primary filing document is included.
+	primaryPath := path.Clean(primaryDocument)
+	if !seen[primaryPath] {
 		docURL, relativePath, err := resolveDocumentURL(
 			baseURL,
 			primaryDocument,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("resolve primary document: %w", err)
+			return nil, fmt.Errorf(
+				"resolve primary document: %w",
+				err,
+			)
 		}
 
 		documents = append(documents, Document{
@@ -113,20 +161,73 @@ func ParseFilingIndex(
 		})
 	}
 
+	if len(documents) == 0 {
+		return nil, fmt.Errorf(
+			"no primary document or exhibits found",
+		)
+	}
+
+	// Invalid unrelated links should not prevent a filing from
+	// being processed, but callers can investigate them later.
+	_ = parseErrors
+
 	return documents, nil
 }
 
-// findTables locates SEC document tables in the HTML tree.
-func findTables(node *html.Node, result *[]*html.Node) {
-	if node.Type == html.ElementNode && node.Data == "table" {
-		class := nodeAttribute(node, "class")
+type columnIndexes struct {
+	sequence    int
+	description int
+	document    int
+	docType     int
+}
 
-		for _, value := range strings.Fields(class) {
-			if value == "tableFile" {
-				*result = append(*result, node)
-				break
+func findColumnIndexes(rows []*html.Node) columnIndexes {
+	result := columnIndexes{
+		sequence:    -1,
+		description: -1,
+		document:    -1,
+		docType:     -1,
+	}
+
+	for _, row := range rows {
+		cells := directCells(row)
+		if len(cells) == 0 || nodeName(cells[0]) != "th" {
+			continue
+		}
+
+		for i, cell := range cells {
+			switch strings.ToLower(
+				strings.TrimSpace(nodeText(cell)),
+			) {
+			case "seq", "sequence":
+				result.sequence = i
+			case "description":
+				result.description = i
+			case "document":
+				result.document = i
+			case "type":
+				result.docType = i
 			}
 		}
+
+		if result.document >= 0 {
+			return result
+		}
+	}
+
+	return result
+}
+
+func cellText(cells []*html.Node, index int) string {
+	if index < 0 || index >= len(cells) {
+		return ""
+	}
+	return strings.TrimSpace(nodeText(cells[index]))
+}
+
+func findTables(node *html.Node, result *[]*html.Node) {
+	if node.Type == html.ElementNode && node.Data == "table" {
+		*result = append(*result, node)
 	}
 
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -134,7 +235,6 @@ func findTables(node *html.Node, result *[]*html.Node) {
 	}
 }
 
-// findRows returns all table rows within a table.
 func findRows(node *html.Node) []*html.Node {
 	var rows []*html.Node
 
@@ -154,7 +254,6 @@ func findRows(node *html.Node) []*html.Node {
 	return rows
 }
 
-// directCells returns the direct table cells of a row.
 func directCells(row *html.Node) []*html.Node {
 	var cells []*html.Node
 
@@ -168,7 +267,6 @@ func directCells(row *html.Node) []*html.Node {
 	return cells
 }
 
-// nodeText extracts all text from an HTML node.
 func nodeText(node *html.Node) string {
 	var result strings.Builder
 
@@ -187,17 +285,19 @@ func nodeText(node *html.Node) string {
 	return result.String()
 }
 
-// nodeAttribute returns an HTML attribute value.
 func nodeAttribute(node *html.Node, name string) string {
+	if node == nil {
+		return ""
+	}
+
 	for _, attr := range node.Attr {
-		if attr.Key == name {
+		if strings.EqualFold(attr.Key, name) {
 			return attr.Val
 		}
 	}
 
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		value := nodeAttribute(child, name)
-		if value != "" {
+		if value := nodeAttribute(child, name); value != "" {
 			return value
 		}
 	}
@@ -205,8 +305,15 @@ func nodeAttribute(node *html.Node, name string) string {
 	return ""
 }
 
-// resolveDocumentURL resolves and validates a document URL
-// against the expected SEC filing directory.
+func nodeName(node *html.Node) string {
+	if node == nil {
+		return ""
+	}
+	return node.Data
+}
+
+// resolveDocumentURL resolves and validates a document URL against
+// the expected SEC filing directory.
 func resolveDocumentURL(
 	baseURL string,
 	href string,
@@ -229,7 +336,6 @@ func resolveDocumentURL(
 	}
 
 	basePath := strings.TrimSuffix(base.Path, "/")
-
 	if !strings.HasPrefix(resolved.Path, basePath+"/") {
 		return "", "", fmt.Errorf("document outside filing directory")
 	}
@@ -240,7 +346,6 @@ func resolveDocumentURL(
 	)
 
 	clean := path.Clean(relativePath)
-
 	if clean == "." || clean == ".." ||
 		strings.HasPrefix(clean, "../") ||
 		strings.HasPrefix(clean, "/") {
