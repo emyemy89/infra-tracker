@@ -1,0 +1,18 @@
+companies:
+  - ticker: DUK
+    name: Duke Energy
+
+  - ticker: AMZN
+    name: Amazon
+
+  - ticker: NEE
+    name: NextEra Energy
+
+  - ticker: SO
+    name: Southern Company
+
+  - ticker: D
+    name: Dominion Energy
+
+  - ticker: SRE
+    name: Sempra
