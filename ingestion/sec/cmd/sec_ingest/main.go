@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/client"
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/config"
@@ -18,21 +19,66 @@ func main() {
 	}
 }
 
-// run executes the SEC ingestion workflow.
+// run executes SEC ingestion for every configured company.
 func run() error {
-	// Load application configuration.
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
-	// Initialise the SEC HTTP client.
 	secClient := client.NewSECClient(cfg.SECUserAgent)
 
-	// Resolve the company using its ticker.
+	localStore, err := storage.NewLocalStore(cfg.RawDataDir)
+	if err != nil {
+		return fmt.Errorf("initialise storage: %w", err)
+	}
+
+	downloader := filings.NewDownloader(secClient, localStore)
+
+	var failures []string
+
+	fmt.Printf("Companies configured: %d\n", len(cfg.Companies))
+
+	for _, configuredCompany := range cfg.Companies {
+		fmt.Printf("\n========================================\n")
+		fmt.Printf("Processing %s (%s)\n", configuredCompany.Name, configuredCompany.Ticker)
+		fmt.Printf("========================================\n")
+
+		if err := processCompany(
+			secClient,
+			downloader,
+			configuredCompany,
+		); err != nil {
+			log.Printf("ERROR: %s: %v", configuredCompany.Ticker, err)
+			failures = append(
+				failures,
+				fmt.Sprintf("%s: %v", configuredCompany.Ticker, err),
+			)
+		}
+	}
+
+	if len(failures) > 0 {
+		return fmt.Errorf(
+			"ingestion completed with %d failure(s):\n%s",
+			len(failures),
+			strings.Join(failures, "\n"),
+		)
+	}
+
+	fmt.Println("\nAll companies processed successfully.")
+
+	return nil
+}
+
+// processCompany executes the SEC ingestion workflow for one company.
+func processCompany(
+	secClient *client.SECClient,
+	downloader *filings.Downloader,
+	configuredCompany config.Company,
+) error {
 	company, err := submissions.FindCompanyByTicker(
 		secClient,
-		cfg.CompanyTicker,
+		configuredCompany.Ticker,
 	)
 	if err != nil {
 		return fmt.Errorf("find company: %w", err)
@@ -41,7 +87,6 @@ func run() error {
 	fmt.Printf("Company: %s\n", company.Title)
 	fmt.Printf("CIK: %s\n", company.CIKString())
 
-	// Retrieve company filing history.
 	history, err := submissions.FetchCompanySubmissions(
 		secClient,
 		company.CIKString(),
@@ -50,7 +95,6 @@ func run() error {
 		return fmt.Errorf("retrieve submissions: %w", err)
 	}
 
-	// Identify the latest annual report.
 	filing, err := history.GetLatestFiling("10-K")
 	if err != nil {
 		return fmt.Errorf("find latest 10-K: %w", err)
@@ -58,15 +102,6 @@ func run() error {
 
 	fmt.Printf("\nSelected filing: %s\n", filing.AccessionNumber)
 	fmt.Printf("Filing date: %s\n", filing.FilingDate)
-
-	// Initialise local storage.
-	localStore, err := storage.NewLocalStore(cfg.RawDataDir)
-	if err != nil {
-		return fmt.Errorf("initialise storage: %w", err)
-	}
-
-	// Download the filing and its exhibits.
-	downloader := filings.NewDownloader(secClient, localStore)
 
 	manifest, err := downloader.DownloadFiling(
 		company.CIKString(),
@@ -85,11 +120,7 @@ func run() error {
 			status = "Already exists"
 		}
 
-		fmt.Printf(
-			"  %-16s %s\n",
-			status,
-			document.Filename,
-		)
+		fmt.Printf("  %-16s %s\n", status, document.Filename)
 	}
 
 	return nil

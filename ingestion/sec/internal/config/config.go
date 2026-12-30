@@ -5,17 +5,27 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
+	"gopkg.in/yaml.v3"
 )
 
+// Config contains the application-wide configuration.
 type Config struct {
 	SECUserAgent  string
-	CompanyTicker string
 	RawDataDir    string
 	LookbackYears int
+	Companies     []Company
 }
 
+// Company represents a company configured for SEC ingestion.
+type Company struct {
+	Ticker string `yaml:"ticker"`
+	Name   string `yaml:"name"`
+}
+
+// Load reads environment variables and the company configuration file.
 func Load() (*Config, error) {
 	envPath, err := findEnvFile()
 	if err != nil {
@@ -28,7 +38,6 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		SECUserAgent:  os.Getenv("SEC_USER_AGENT"),
-		CompanyTicker: os.Getenv("COMPANY_TICKER"),
 		RawDataDir:    os.Getenv("RAW_DATA_DIR"),
 		LookbackYears: 5,
 	}
@@ -44,16 +53,53 @@ func Load() (*Config, error) {
 	if cfg.SECUserAgent == "" {
 		return nil, fmt.Errorf("SEC_USER_AGENT is required")
 	}
-	if cfg.CompanyTicker == "" {
-		return nil, fmt.Errorf("COMPANY_TICKER is required")
-	}
 	if cfg.RawDataDir == "" {
 		return nil, fmt.Errorf("RAW_DATA_DIR is required")
 	}
 
-	// Resolve relative data paths from the repository root.
+	// Resolve relative paths from the repository root.
+	repoRoot := filepath.Dir(envPath)
+
 	if !filepath.IsAbs(cfg.RawDataDir) {
-		cfg.RawDataDir = filepath.Join(filepath.Dir(envPath), cfg.RawDataDir)
+		cfg.RawDataDir = filepath.Join(repoRoot, cfg.RawDataDir)
+	}
+
+	// Load the company list.
+	companiesPath := filepath.Join(repoRoot, "config", "companies.yaml")
+
+	data, err := os.ReadFile(companiesPath)
+	if err != nil {
+		return nil, fmt.Errorf("read companies configuration: %w", err)
+	}
+
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("parse companies configuration: %w", err)
+	}
+
+	// Validate the configured companies.
+	if len(cfg.Companies) == 0 {
+		return nil, fmt.Errorf("no companies configured")
+	}
+
+	seen := make(map[string]bool)
+
+	for i := range cfg.Companies {
+		cfg.Companies[i].Ticker = strings.ToUpper(
+			strings.TrimSpace(cfg.Companies[i].Ticker),
+		)
+
+		if cfg.Companies[i].Ticker == "" {
+			return nil, fmt.Errorf("company at index %d has no ticker", i)
+		}
+
+		if seen[cfg.Companies[i].Ticker] {
+			return nil, fmt.Errorf(
+				"duplicate company ticker: %s",
+				cfg.Companies[i].Ticker,
+			)
+		}
+
+		seen[cfg.Companies[i].Ticker] = true
 	}
 
 	return cfg, nil
