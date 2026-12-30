@@ -53,7 +53,6 @@ func ParseFilingIndex(
 
 			// Find the cell containing the document link.
 			documentIndex := -1
-			var href string
 			var filename string
 
 			for i, cell := range cells {
@@ -62,14 +61,12 @@ func ParseFilingIndex(
 					continue
 				}
 
-				candidate := nodeAttribute(anchor, "href")
-				if candidate == "" {
+				filename = strings.TrimSpace(nodeText(anchor))
+				if filename == "" {
 					continue
 				}
 
 				documentIndex = i
-				href = candidate
-				filename = strings.TrimSpace(nodeText(anchor))
 				break
 			}
 
@@ -77,32 +74,34 @@ func ParseFilingIndex(
 				continue
 			}
 
-			// Find the document type, normally in the cell
-			// immediately following the document link.
-			docType := ""
-			for i := documentIndex + 1; i < len(cells); i++ {
-				value := strings.ToUpper(cellText(cells, i))
-				if strings.HasPrefix(value, "EX-") ||
-					isFilingForm(value) {
-					docType = value
-					break
-				}
+			// SEC filing indexes use the following columns:
+			// 0: Sequence
+			// 1: Description
+			// 2: Document
+			// 3: Type
+			// 4: Size
+			if len(cells) < 4 || documentIndex != 2 {
+				continue
+			}
+
+			docType := strings.ToUpper(cellText(cells, 3))
+			description := cellText(cells, 1)
+			sequence := cellText(cells, 0)
+
+			// Use the canonical filing directory rather than the href.
+			// SEC inline XBRL links can contain a different CIK.
+			if filename != path.Base(filename) ||
+				strings.ContainsAny(filename, `/\`) {
+				continue
 			}
 
 			docURL, relativePath, err := resolveDocumentURL(
 				baseURL,
-				href,
+				filename,
 			)
 			if err != nil {
-				return nil, fmt.Errorf(
-					"resolve document link %q: %w",
-					href,
-					err,
-				)
+				continue
 			}
-
-			// Use the URL path as the authoritative filename.
-			filename = path.Base(relativePath)
 
 			isPrimary := strings.EqualFold(filename, primaryName)
 			isExhibit := strings.HasPrefix(docType, "EX-")
@@ -121,20 +120,6 @@ func ParseFilingIndex(
 			}
 			seen[relativePath] = true
 
-			description := ""
-			if documentIndex > 0 {
-				description = cellText(cells, documentIndex-1)
-			}
-
-			sequence := ""
-			if len(cells) > 0 {
-				sequence = cellText(cells, 0)
-			}
-
-			if isPrimary && description == "" {
-				description = "Primary filing document"
-			}
-
 			documents = append(documents, Document{
 				Sequence:     sequence,
 				Description:  description,
@@ -143,6 +128,7 @@ func ParseFilingIndex(
 				URL:          docURL,
 				RelativePath: relativePath,
 			})
+
 		}
 	}
 
@@ -292,6 +278,7 @@ func nodeAttribute(node *html.Node, name string) string {
 
 // resolveDocumentURL validates that a document belongs to the expected
 // SEC filing directory.
+
 func resolveDocumentURL(
 	baseURL string,
 	href string,
@@ -315,17 +302,24 @@ func resolveDocumentURL(
 		return "", "", fmt.Errorf("untrusted document URL")
 	}
 
-	basePath := strings.TrimSuffix(base.Path, "/")
-	if !strings.HasPrefix(resolved.Path, basePath+"/") {
-		return "", "", fmt.Errorf("document outside filing directory")
+	// Compare the complete filing directory, including CIK
+	// and accession number.
+	basePath := strings.TrimSuffix(base.Path, "/") + "/"
+
+	if !strings.HasPrefix(resolved.Path, basePath) {
+		return "", "", fmt.Errorf(
+			"document outside filing directory: %s",
+			resolved.Path,
+		)
 	}
 
 	relativePath := strings.TrimPrefix(
 		resolved.Path,
-		basePath+"/",
+		basePath,
 	)
 
 	clean := path.Clean(relativePath)
+
 	if clean == "." || clean == ".." ||
 		strings.HasPrefix(clean, "../") ||
 		strings.HasPrefix(clean, "/") {
