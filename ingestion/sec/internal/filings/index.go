@@ -1,6 +1,7 @@
+package filings
+
 // Package filings provides functionality for discovering and
 // downloading SEC filing documents.
-package filings
 
 import (
 	"fmt"
@@ -21,8 +22,7 @@ type Document struct {
 	RelativePath string
 }
 
-// ParseFilingIndex parses an SEC filing index and returns the
-// primary filing document and all exhibits.
+// ParseFilingIndex extracts the primary document and relevant exhibits.
 func ParseFilingIndex(
 	data []byte,
 	baseURL string,
@@ -37,86 +37,80 @@ func ParseFilingIndex(
 		return nil, fmt.Errorf("parse filing index HTML: %w", err)
 	}
 
+	primaryName := path.Base(primaryDocument)
+	var documents []Document
+	seen := make(map[string]bool)
+
 	var tables []*html.Node
 	findTables(root, &tables)
 
-	var documents []Document
-	seen := make(map[string]bool)
-	var parseErrors []string
-
 	for _, table := range tables {
-		rows := findRows(table)
-		columns := findColumnIndexes(rows)
-
-		for _, row := range rows {
+		for _, row := range findRows(table) {
 			cells := directCells(row)
-			if len(cells) == 0 {
+			if len(cells) < 3 {
 				continue
 			}
 
-			// Skip header rows.
-			if nodeName(cells[0]) == "th" {
-				continue
-			}
+			// Find the cell containing the document link.
+			documentIndex := -1
+			var href string
+			var filename string
 
-			documentIndex := columns.document
-			typeIndex := columns.docType
-			descriptionIndex := columns.description
-			sequenceIndex := columns.sequence
-
-			// SEC document tables normally contain these columns.
-			// Fall back to the standard SEC layout if headers are absent.
-			if documentIndex < 0 {
-				if len(cells) < 4 {
+			for i, cell := range cells {
+				anchor := findAnchor(cell)
+				if anchor == nil {
 					continue
 				}
-				sequenceIndex = 0
-				descriptionIndex = 1
-				documentIndex = 2
-				typeIndex = 3
+
+				candidate := nodeAttribute(anchor, "href")
+				if candidate == "" {
+					continue
+				}
+
+				documentIndex = i
+				href = candidate
+				filename = strings.TrimSpace(nodeText(anchor))
+				break
 			}
 
-			if documentIndex >= len(cells) {
+			if documentIndex < 0 {
 				continue
 			}
 
-			href := nodeAttribute(cells[documentIndex], "href")
-			if href == "" {
-				continue
+			// Find the document type, normally in the cell
+			// immediately following the document link.
+			docType := ""
+			for i := documentIndex + 1; i < len(cells); i++ {
+				value := strings.ToUpper(cellText(cells, i))
+				if strings.HasPrefix(value, "EX-") ||
+					isFilingForm(value) {
+					docType = value
+					break
+				}
 			}
-
-			filename := strings.TrimSpace(
-				nodeText(cells[documentIndex]),
-			)
-			if filename == "" {
-				filename = path.Base(href)
-			}
-
-			docType := cellText(cells, typeIndex)
-			description := cellText(cells, descriptionIndex)
-			sequence := cellText(cells, sequenceIndex)
 
 			docURL, relativePath, err := resolveDocumentURL(
 				baseURL,
 				href,
 			)
 			if err != nil {
-				parseErrors = append(
-					parseErrors,
-					fmt.Sprintf("%s: %v", filename, err),
+				return nil, fmt.Errorf(
+					"resolve document link %q: %w",
+					href,
+					err,
 				)
-				continue
 			}
 
-			isPrimary := strings.EqualFold(
-				path.Clean(relativePath),
-				path.Clean(primaryDocument),
-			)
+			// Use the URL path as the authoritative filename.
+			filename = path.Base(relativePath)
 
-			isExhibit := strings.HasPrefix(
-				strings.ToUpper(strings.TrimSpace(docType)),
-				"EX-",
-			)
+			isPrimary := strings.EqualFold(filename, primaryName)
+			isExhibit := strings.HasPrefix(docType, "EX-")
+
+			// XBRL taxonomy/linkbase files are handled separately.
+			if strings.HasPrefix(docType, "EX-101.") {
+				continue
+			}
 
 			if !isPrimary && !isExhibit {
 				continue
@@ -126,6 +120,23 @@ func ParseFilingIndex(
 				continue
 			}
 			seen[relativePath] = true
+
+			description := ""
+			if documentIndex > 0 {
+				description = cellText(cells, documentIndex-1)
+			}
+
+			sequence := ""
+			if len(cells) > 0 {
+				sequence = cellText(cells, 0)
+			}
+
+			if isPrimary {
+				docType = "PRIMARY"
+				if description == "" {
+					description = "Primary filing document"
+				}
+			}
 
 			documents = append(documents, Document{
 				Sequence:     sequence,
@@ -138,23 +149,20 @@ func ParseFilingIndex(
 		}
 	}
 
-	// Ensure the primary filing document is included.
-	primaryPath := path.Clean(primaryDocument)
-	if !seen[primaryPath] {
+	if !seen[primaryName] {
+		// The primary document must be present even if its row
+		// could not be identified in the index.
 		docURL, relativePath, err := resolveDocumentURL(
 			baseURL,
 			primaryDocument,
 		)
 		if err != nil {
-			return nil, fmt.Errorf(
-				"resolve primary document: %w",
-				err,
-			)
+			return nil, fmt.Errorf("resolve primary document: %w", err)
 		}
 
 		documents = append(documents, Document{
 			Description:  "Primary filing document",
-			Filename:     path.Base(relativePath),
+			Filename:     primaryName,
 			Type:         "PRIMARY",
 			URL:          docURL,
 			RelativePath: relativePath,
@@ -162,67 +170,19 @@ func ParseFilingIndex(
 	}
 
 	if len(documents) == 0 {
-		return nil, fmt.Errorf(
-			"no primary document or exhibits found",
-		)
+		return nil, fmt.Errorf("no primary document or exhibits found")
 	}
-
-	// Invalid unrelated links should not prevent a filing from
-	// being processed, but callers can investigate them later.
-	_ = parseErrors
 
 	return documents, nil
 }
 
-type columnIndexes struct {
-	sequence    int
-	description int
-	document    int
-	docType     int
-}
-
-func findColumnIndexes(rows []*html.Node) columnIndexes {
-	result := columnIndexes{
-		sequence:    -1,
-		description: -1,
-		document:    -1,
-		docType:     -1,
+func isFilingForm(value string) bool {
+	switch value {
+	case "10-K", "10-Q", "8-K", "20-F", "6-K":
+		return true
+	default:
+		return false
 	}
-
-	for _, row := range rows {
-		cells := directCells(row)
-		if len(cells) == 0 || nodeName(cells[0]) != "th" {
-			continue
-		}
-
-		for i, cell := range cells {
-			switch strings.ToLower(
-				strings.TrimSpace(nodeText(cell)),
-			) {
-			case "seq", "sequence":
-				result.sequence = i
-			case "description":
-				result.description = i
-			case "document":
-				result.document = i
-			case "type":
-				result.docType = i
-			}
-		}
-
-		if result.document >= 0 {
-			return result
-		}
-	}
-
-	return result
-}
-
-func cellText(cells []*html.Node, index int) string {
-	if index < 0 || index >= len(cells) {
-		return ""
-	}
-	return strings.TrimSpace(nodeText(cells[index]))
 }
 
 func findTables(node *html.Node, result *[]*html.Node) {
@@ -235,22 +195,31 @@ func findTables(node *html.Node, result *[]*html.Node) {
 	}
 }
 
-func findRows(node *html.Node) []*html.Node {
+// findRows returns rows belonging to this table, excluding nested tables.
+func findRows(table *html.Node) []*html.Node {
 	var rows []*html.Node
 
 	var walk func(*html.Node)
 	walk = func(current *html.Node) {
-		if current.Type == html.ElementNode && current.Data == "tr" {
-			rows = append(rows, current)
-			return
-		}
-
 		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type != html.ElementNode {
+				continue
+			}
+
+			if child.Data == "table" {
+				continue
+			}
+
+			if child.Data == "tr" {
+				rows = append(rows, child)
+				continue
+			}
+
 			walk(child)
 		}
 	}
 
-	walk(node)
+	walk(table)
 	return rows
 }
 
@@ -265,6 +234,31 @@ func directCells(row *html.Node) []*html.Node {
 	}
 
 	return cells
+}
+
+func findAnchor(node *html.Node) *html.Node {
+	if node == nil {
+		return nil
+	}
+
+	if node.Type == html.ElementNode && node.Data == "a" {
+		return node
+	}
+
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if anchor := findAnchor(child); anchor != nil {
+			return anchor
+		}
+	}
+
+	return nil
+}
+
+func cellText(cells []*html.Node, index int) string {
+	if index < 0 || index >= len(cells) {
+		return ""
+	}
+	return strings.TrimSpace(nodeText(cells[index]))
 }
 
 func nodeText(node *html.Node) string {
@@ -296,24 +290,11 @@ func nodeAttribute(node *html.Node, name string) string {
 		}
 	}
 
-	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		if value := nodeAttribute(child, name); value != "" {
-			return value
-		}
-	}
-
 	return ""
 }
 
-func nodeName(node *html.Node) string {
-	if node == nil {
-		return ""
-	}
-	return node.Data
-}
-
-// resolveDocumentURL resolves and validates a document URL against
-// the expected SEC filing directory.
+// resolveDocumentURL validates that a document belongs to the expected
+// SEC filing directory.
 func resolveDocumentURL(
 	baseURL string,
 	href string,
@@ -331,7 +312,9 @@ func resolveDocumentURL(
 	resolved := base.ResolveReference(reference)
 
 	if resolved.Scheme != "https" ||
-		(resolved.Host != "www.sec.gov" && resolved.Host != "sec.gov") {
+		!strings.EqualFold(resolved.Hostname(), "www.sec.gov") &&
+			!strings.EqualFold(resolved.Hostname(), "sec.gov") ||
+		resolved.Port() != "" {
 		return "", "", fmt.Errorf("untrusted document URL")
 	}
 
