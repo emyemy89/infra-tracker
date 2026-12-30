@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/joho/godotenv"
 )
@@ -15,6 +16,7 @@ type Config struct {
 	SECUserAgent  string
 	CompanyTicker string
 	RawDataDir    string
+	LookbackYears int
 }
 
 // Load reads the repository-level .env file and validates
@@ -28,6 +30,17 @@ func Load() (*Config, error) {
 		SECUserAgent:  os.Getenv("SEC_USER_AGENT"),
 		CompanyTicker: os.Getenv("COMPANY_TICKER"),
 		RawDataDir:    os.Getenv("RAW_DATA_DIR"),
+		LookbackYears: 5,
+	}
+
+	if value := os.Getenv("SEC_LOOKBACK_YEARS"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 {
+			return nil, fmt.Errorf(
+				"SEC_LOOKBACK_YEARS must be a positive integer",
+			)
+		}
+		cfg.LookbackYears = parsed
 	}
 
 	if cfg.SECUserAgent == "" {
