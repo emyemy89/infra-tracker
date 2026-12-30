@@ -223,30 +223,6 @@ func (d *Downloader) downloadDocument(
 	return metadata, false, nil
 }
 
-// saveOrInspect preserves existing files and saves only missing files.
-func saveOrInspect(
-	store storage.Store,
-	key string,
-	data []byte,
-) (storage.FileMetadata, bool, error) {
-	existing, err := store.Inspect(key)
-
-	if err == nil {
-		return existing, true, nil
-	}
-
-	if !errors.Is(err, os.ErrNotExist) {
-		return storage.FileMetadata{}, false, err
-	}
-
-	metadata, err := store.Save(key, data)
-	if err != nil {
-		return storage.FileMetadata{}, false, err
-	}
-
-	return metadata, false, nil
-}
-
 // getOrFetch retrieves a stored file or downloads it when missing.
 func (d *Downloader) getOrFetch(
 	key string,
