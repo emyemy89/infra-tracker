@@ -131,11 +131,8 @@ func ParseFilingIndex(
 				sequence = cellText(cells, 0)
 			}
 
-			if isPrimary {
-				docType = "PRIMARY"
-				if description == "" {
-					description = "Primary filing document"
-				}
+			if isPrimary && description == "" {
+				description = "Primary filing document"
 			}
 
 			documents = append(documents, Document{
