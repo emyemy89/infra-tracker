@@ -1,10 +1,10 @@
-// Package main initializes and executes the SEC ingestion application.
 package main
 
 import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/client"
 	"github.com/emyemy89/infra-tracker/ingestion/sec/internal/config"
@@ -35,21 +35,35 @@ func run() error {
 
 	downloader := filings.NewDownloader(secClient, localStore)
 
-	var failures []string
+	cutoff := time.Now().AddDate(-cfg.LookbackYears, 0, 0)
 
 	fmt.Printf("Companies configured: %d\n", len(cfg.Companies))
+	fmt.Printf("Filing lookback: %d years\n", cfg.LookbackYears)
+	fmt.Printf("Cutoff date: %s\n", cutoff.Format("2006-01-02"))
+
+	var failures []string
 
 	for _, configuredCompany := range cfg.Companies {
 		fmt.Printf("\n========================================\n")
-		fmt.Printf("Processing %s (%s)\n", configuredCompany.Name, configuredCompany.Ticker)
+		fmt.Printf(
+			"Processing %s (%s)\n",
+			configuredCompany.Name,
+			configuredCompany.Ticker,
+		)
 		fmt.Printf("========================================\n")
 
 		if err := processCompany(
 			secClient,
 			downloader,
 			configuredCompany,
+			cutoff,
 		); err != nil {
-			log.Printf("ERROR: %s: %v", configuredCompany.Ticker, err)
+			log.Printf(
+				"ERROR: %s: %v",
+				configuredCompany.Ticker,
+				err,
+			)
+
 			failures = append(
 				failures,
 				fmt.Sprintf("%s: %v", configuredCompany.Ticker, err),
@@ -59,7 +73,7 @@ func run() error {
 
 	if len(failures) > 0 {
 		return fmt.Errorf(
-			"ingestion completed with %d failure(s):\n%s",
+			"ingestion completed with %d company failure(s):\n%s",
 			len(failures),
 			strings.Join(failures, "\n"),
 		)
@@ -70,11 +84,12 @@ func run() error {
 	return nil
 }
 
-// processCompany executes the SEC ingestion workflow for one company.
+// processCompany ingests all supported filings for one company.
 func processCompany(
 	secClient *client.SECClient,
 	downloader *filings.Downloader,
 	configuredCompany config.Company,
+	cutoff time.Time,
 ) error {
 	company, err := submissions.FindCompanyByTicker(
 		secClient,
@@ -84,43 +99,92 @@ func processCompany(
 		return fmt.Errorf("find company: %w", err)
 	}
 
+	cik := company.CIKString()
+
 	fmt.Printf("Company: %s\n", company.Title)
-	fmt.Printf("CIK: %s\n", company.CIKString())
+	fmt.Printf("CIK: %s\n", cik)
 
 	history, err := submissions.FetchCompanySubmissions(
 		secClient,
-		company.CIKString(),
+		cik,
 	)
 	if err != nil {
 		return fmt.Errorf("retrieve submissions: %w", err)
 	}
 
-	filing, err := history.GetLatestFiling("10-K")
+	companyFilings, err := history.GetFilingsSince(secClient, cutoff)
 	if err != nil {
-		return fmt.Errorf("find latest 10-K: %w", err)
+		return fmt.Errorf("retrieve historical filings: %w", err)
 	}
 
-	fmt.Printf("\nSelected filing: %s\n", filing.AccessionNumber)
-	fmt.Printf("Filing date: %s\n", filing.FilingDate)
+	fmt.Printf("Eligible filings: %d\n", len(companyFilings))
 
-	manifest, err := downloader.DownloadFiling(
-		company.CIKString(),
-		filing,
+	if len(companyFilings) == 0 {
+		fmt.Println("No eligible filings found.")
+		return nil
+	}
+
+	var (
+		successful int
+		failures   []string
 	)
-	if err != nil {
-		return fmt.Errorf("download filing: %w", err)
-	}
 
-	fmt.Println("\nDownload completed.")
-	fmt.Printf("Documents: %d\n", len(manifest.Documents))
+	for _, filing := range companyFilings {
+		fmt.Printf(
+			"\nProcessing %s | %s | %s\n",
+			filing.Form,
+			filing.FilingDate,
+			filing.AccessionNumber,
+		)
 
-	for _, document := range manifest.Documents {
-		status := "Downloaded"
-		if document.Skipped {
-			status = "Already exists"
+		manifest, err := downloader.DownloadFiling(cik, &filing)
+		if err != nil {
+			message := fmt.Sprintf(
+				"%s (%s): %v",
+				filing.AccessionNumber,
+				filing.Form,
+				err,
+			)
+
+			log.Printf("ERROR: %s", message)
+			failures = append(failures, message)
+			continue
 		}
 
-		fmt.Printf("  %-16s %s\n", status, document.Filename)
+		successful++
+
+		downloaded := 0
+		existing := 0
+
+		for _, document := range manifest.Documents {
+			if document.Skipped {
+				existing++
+			} else {
+				downloaded++
+			}
+		}
+
+		fmt.Printf(
+			"Completed: %d documents (%d downloaded, %d already existing)\n",
+			len(manifest.Documents),
+			downloaded,
+			existing,
+		)
+	}
+
+	fmt.Printf(
+		"\nCompany summary: %d/%d filings processed successfully\n",
+		successful,
+		len(companyFilings),
+	)
+
+	if len(failures) > 0 {
+		return fmt.Errorf(
+			"%d of %d filings failed:\n%s",
+			len(failures),
+			len(companyFilings),
+			strings.Join(failures, "\n"),
+		)
 	}
 
 	return nil

@@ -115,7 +115,11 @@ func (s *CompanySubmissions) GetFilingsSince(
 	all = append(all, recent...)
 
 	for _, historical := range s.Filings.Files {
-		if _, err := time.Parse("2006-01-02", historical.FilingFrom); err != nil {
+		from, err := time.Parse(
+			"2006-01-02",
+			historical.FilingFrom,
+		)
+		if err != nil {
 			return nil, fmt.Errorf(
 				"invalid historical filing start date %q: %w",
 				historical.FilingFrom,
@@ -123,7 +127,10 @@ func (s *CompanySubmissions) GetFilingsSince(
 			)
 		}
 
-		to, err := time.Parse("2006-01-02", historical.FilingTo)
+		to, err := time.Parse(
+			"2006-01-02",
+			historical.FilingTo,
+		)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"invalid historical filing end date %q: %w",
@@ -132,6 +139,16 @@ func (s *CompanySubmissions) GetFilingsSince(
 			)
 		}
 
+		if from.After(to) {
+			return nil, fmt.Errorf(
+				"invalid historical filing date range: %s is after %s",
+				historical.FilingFrom,
+				historical.FilingTo,
+			)
+		}
+
+		// Ignore historical files whose entire date range
+		// falls before the requested cutoff.
 		if to.Before(cutoff) {
 			continue
 		}
