@@ -1,0 +1,44 @@
+## SEC Document Catalog
+
+The document catalog creates a structured inventory of SEC filing documents downloaded by the Go ingestion pipeline.
+
+### Input
+
+- `data/raw/sec/`: SEC filing manifests and downloaded documents.
+- `config/companies.yaml`: Company metadata, including ticker, name and CIK.
+
+### Processing
+
+For each document listed in a filing manifest, the catalog:
+
+1. Matches the filing's CIK to a company.
+2. Classifies the document using the SEC document classifier.
+3. Checks whether the local document exists.
+4. Calculates and verifies its SHA-256 hash when available.
+5. Records its metadata and processing status.
+
+Document paths are validated to prevent access outside the SEC data directory.
+
+### Output
+
+The catalog is written to:
+
+`data/processed/sec_document_catalog.parquet`
+
+Each row represents one SEC document. The catalog includes company and filing metadata, document metadata, file existence, hash verification, relevance category and processing status.
+
+### Processing statuses
+
+| Status | Meaning |
+|---|---|
+| `pending` | Document exists and is ready for processing. |
+| `review` | Document exists but requires further review. |
+| `excluded` | Document is excluded by classification rules. |
+| `missing_file` | Listed in the manifest but not present locally. |
+| `invalid_path` | Manifest path points outside the SEC data directory. |
+
+### Running tests
+
+Run the Python test suite:
+
+`uv run python -m unittest discover -s tests -v`
