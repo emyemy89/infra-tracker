@@ -78,6 +78,14 @@ def _contains_term(text: str, terms: tuple[str, ...]) -> bool:
 
     return False
 
+def _contains_compact_term(text: str, terms: tuple[str, ...]) -> bool:
+    compact_text = re.sub(r"[^a-z0-9]", "", text)
+
+    return any(
+        re.sub(r"[^a-z0-9]", "", term) in compact_text
+        for term in terms
+    )
+
 
 def classify_document(
     filename: str,
