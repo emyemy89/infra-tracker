@@ -1,18 +1,24 @@
 companies:
   - ticker: DUK
-    name: Duke Energy
+    name: Duke Energy Corporation
+    cik: "0001326160"
 
   - ticker: AMZN
-    name: Amazon
+    name: Amazon.com, Inc.
+    cik: "0001018724"
 
   - ticker: NEE
-    name: NextEra Energy
+    name: NextEra Energy, Inc.
+    cik: "0000753308"
 
   - ticker: SO
-    name: Southern Company
+    name: The Southern Company
+    cik: "0000092122"
 
   - ticker: D
-    name: Dominion Energy
+    name: Dominion Energy, Inc.
+    cik: "0000715957"
 
   - ticker: SRE
     name: Sempra
+    cik: "0001032208"
