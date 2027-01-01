@@ -46,38 +46,87 @@ func (c *SECClient) waitForRateLimit() {
 	c.lastRequest = time.Now()
 }
 
-// Get performs an HTTP GET request and returns its response body.
-// Go's default HTTP transport automatically handles gzip decompression.
+// Get performs an HTTP GET request with rate limiting and retries
+// for transient SEC and network failures.
 func (c *SECClient) Get(url string) ([]byte, error) {
-	c.waitForRateLimit()
+	const maxAttempts = 5
 
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	var lastErr error
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		c.waitForRateLimit()
+
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			return nil, fmt.Errorf("create request: %w", err)
+		}
+
+		req.Header.Set("User-Agent", c.userAgent)
+
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("SEC request failed: %w", err)
+
+			// Retry network errors, but not request construction errors.
+			if attempt < maxAttempts {
+				wait := time.Duration(1<<(attempt-1)) * time.Second
+				time.Sleep(wait)
+				continue
+			}
+
+			break
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			statusCode := resp.StatusCode
+			resp.Body.Close()
+
+			lastErr = fmt.Errorf(
+				"SEC returned HTTP %d for %s",
+				statusCode,
+				url,
+			)
+
+			// Retry only transient HTTP errors.
+			if statusCode == http.StatusTooManyRequests ||
+				statusCode == http.StatusInternalServerError ||
+				statusCode == http.StatusBadGateway ||
+				statusCode == http.StatusServiceUnavailable ||
+				statusCode == http.StatusGatewayTimeout {
+
+				if attempt < maxAttempts {
+					wait := time.Duration(1<<(attempt-1)) * time.Second
+					time.Sleep(wait)
+					continue
+				}
+			}
+
+			return nil, lastErr
+		}
+
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if err != nil {
+			lastErr = fmt.Errorf("read response: %w", err)
+
+			if attempt < maxAttempts {
+				wait := time.Duration(1<<(attempt-1)) * time.Second
+				time.Sleep(wait)
+				continue
+			}
+
+			break
+		}
+
+		return body, nil
 	}
 
-	req.Header.Set("User-Agent", c.userAgent)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("SEC request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf(
-			"SEC returned HTTP %d for %s",
-			resp.StatusCode,
-			url,
-		)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	return body, nil
+	return nil, fmt.Errorf(
+		"SEC request failed after %d attempts: %w",
+		maxAttempts,
+		lastErr,
+	)
 }
 
 // GetCompanyTickers retrieves the SEC company ticker reference file.
