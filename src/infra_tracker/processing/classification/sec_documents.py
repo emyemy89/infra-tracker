@@ -105,6 +105,7 @@ def classify_document(
 
     filename_normalized = _normalize(filename)
     document_type_normalized = _normalize(document_type).upper()
+    base_document_type = document_type_normalized.split(".")[0]
     description_normalized = _normalize(description)
 
     combined_text = " ".join(
@@ -124,7 +125,7 @@ def classify_document(
         }
 
     # Administrative exhibits are excluded from project extraction.
-    if document_type_normalized in ADMINISTRATIVE_EXHIBITS:
+    if base_document_type in ADMINISTRATIVE_EXHIBITS:
         return {
             "relevance_category": "administrative",
             "processing_status": "excluded",
@@ -132,7 +133,9 @@ def classify_document(
             "classification_reason": "Administrative SEC exhibit",
         }
 
-    if _contains_term(combined_text, ADMINISTRATIVE_TERMS):
+    if base_document_type == "EX-10" or _contains_term(
+            combined_text, AGREEMENT_TERMS
+    ):
         return {
             "relevance_category": "administrative",
             "processing_status": "excluded",
@@ -152,7 +155,10 @@ def classify_document(
         }
 
     # Earnings releases and investor presentations are useful sources.
-    if _contains_term(combined_text, PRESS_RELEASE_TERMS):
+    if (
+            _contains_term(combined_text, PRESS_RELEASE_TERMS)
+            or _contains_compact_term(combined_text, PRESS_RELEASE_TERMS)
+    ):
         return {
             "relevance_category": "press_release",
             "processing_status": "pending",
