@@ -1,5 +1,5 @@
 [project]
-name = "corporate-risk-intelligence-platform"
+name = "infra-tracker"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -8,11 +8,14 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "matplotlib>=3.11.2",
+    "pyarrow>=26.0.1",
     "python-dotenv>=1.2.4",
+    "seaborn>=0.13.2",
 ]
 
 [project.scripts]
-corporate-risk-intelligence-platform = "corporate_risk_intelligence_platform:main"
+infra-tracker = "infra_tracker:main"
 
 [build-system]
 requires = ["uv_build>=0.12.1,<0.13.0"]
