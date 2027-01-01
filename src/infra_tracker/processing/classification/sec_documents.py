@@ -133,16 +133,6 @@ def classify_document(
             "classification_reason": "Administrative SEC exhibit",
         }
 
-    if base_document_type == "EX-10" or _contains_term(
-            combined_text, AGREEMENT_TERMS
-    ):
-        return {
-            "relevance_category": "administrative",
-            "processing_status": "excluded",
-            "should_process": False,
-            "classification_reason": "Administrative document metadata",
-        }
-
     # Material agreements require review before extraction.
     if document_type_normalized == "EX-10" or _contains_term(
         combined_text, AGREEMENT_TERMS
