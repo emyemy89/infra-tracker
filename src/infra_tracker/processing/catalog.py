@@ -1,3 +1,8 @@
+"""Build a structured Parquet catalog from ingested SEC filing manifests.
+
+The catalog connects raw SEC ingestion data with document classification,
+file validation and metadata tracking.
+"""
 import hashlib
 import json
 from pathlib import Path
